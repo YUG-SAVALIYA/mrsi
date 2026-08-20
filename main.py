@@ -410,7 +410,6 @@ class RawTradesSimulateRequest(BaseModel):
     min_stop_distance_pct: float = Field(MIN_STOP_DISTANCE_PCT, ge=0, le=1000)
     max_stop_distance_pct: float = Field(MAX_STOP_DISTANCE_PCT, ge=0, le=1000)
     supertrend_direction: str = Field("Green")
-    min_score: float = Field(0.0, ge=0, le=1000)
     trade_management_enabled: bool = False
     trade_management_targets: list[TradeManagementTargetRequest] = Field(default_factory=list)
     total_capital: float = Field(100001.0, gt=0)
@@ -650,7 +649,6 @@ class TradeManagementPreviewRequest(BaseModel):
     min_stop_distance_pct: float = Field(MIN_STOP_DISTANCE_PCT, ge=0, le=1000)
     max_stop_distance_pct: float = Field(MAX_STOP_DISTANCE_PCT, ge=0, le=1000)
     supertrend_direction: str = Field("Green")
-    min_score: float = Field(0.0, ge=0, le=1000)
 
 
 @app.post("/api/raw-trades/simulate")
@@ -704,7 +702,6 @@ def simulate_raw_trades_endpoint(request: RawTradesSimulateRequest) -> dict[str,
         min_stop_distance_pct=request.min_stop_distance_pct,
         max_stop_distance_pct=request.max_stop_distance_pct,
         supertrend_direction=request.supertrend_direction,
-        min_score=request.min_score,
         allowed_symbols=allowed_symbols,
     )
 
@@ -728,7 +725,6 @@ def simulate_raw_trades_endpoint(request: RawTradesSimulateRequest) -> dict[str,
         "max_total_exposure_pct": request.max_total_exposure_pct,
         "commission_pct": request.commission_pct,
         "slippage_pct": request.slippage_pct,
-        "min_score": request.min_score,
         "universe": request.universe,
         "start_date": request.start_date.isoformat() if request.start_date else None,
         "end_date": request.end_date.isoformat() if request.end_date else None,
@@ -807,7 +803,6 @@ def trade_management_preview_endpoint(request: TradeManagementPreviewRequest) ->
         min_stop_distance_pct=request.min_stop_distance_pct,
         max_stop_distance_pct=request.max_stop_distance_pct,
         supertrend_direction=request.supertrend_direction,
-        min_score=request.min_score,
         allowed_symbols=allowed_symbols,
     )
 
@@ -831,7 +826,6 @@ def trade_management_preview_endpoint(request: TradeManagementPreviewRequest) ->
         "max_total_exposure_pct": request.max_total_exposure_pct,
         "commission_pct": request.commission_pct,
         "slippage_pct": request.slippage_pct,
-        "min_score": request.min_score,
         "universe": request.universe,
         "start_date": request.start_date.isoformat() if request.start_date else None,
         "end_date": request.end_date.isoformat() if request.end_date else None,
@@ -935,8 +929,7 @@ def generate_raw_trades_endpoint(request: RawTradesGenerateRequest) -> dict[str,
         raw_trades=raw_dicts,
         filename=request.filename,
         metadata={
-            "min_score": request.min_score,
-        "universe": request.universe,
+            "universe": request.universe,
             "symbols_count": len(selected),
             "start_date": request.start_date.isoformat() if request.start_date else None,
             "end_date": request.end_date.isoformat() if request.end_date else None,
@@ -1066,7 +1059,6 @@ def run_backtest(request: BacktestRequest) -> dict[str, Any]:
     raw_trade_dicts = [asdict(t) for t in all_candidate_trades]
     _LAST_RAW_TRADES_CACHE = raw_trade_dicts
     _LAST_RAW_TRADES_METADATA = {
-        "min_score": request.min_score,
         "universe": request.universe,
         "symbols_count": len(selected),
         "start_date": request.start_date.isoformat() if request.start_date else None,
@@ -1145,8 +1137,7 @@ def run_backtest(request: BacktestRequest) -> dict[str, Any]:
             "commission_pct": request.commission_pct,
             "slippage_pct": request.slippage_pct,
             "all_symbols": request.all_symbols,
-            "min_score": request.min_score,
-        "universe": request.universe,
+            "universe": request.universe,
             "universe_label": UNIVERSE_LABELS[request.universe],
             "universe_source": universe_info["source"],
             "max_symbols": request.max_symbols,
@@ -2263,7 +2254,6 @@ def filter_raw_trades(
     min_stop_distance_pct: float = 0.0,
     max_stop_distance_pct: float = 1000.0,
     supertrend_direction: str = "Green",
-    min_score: float = 0.0,
     allowed_symbols: set[str] | None = None,
 ) -> list[dict[str, Any]]:
     filtered: list[dict[str, Any]] = []
@@ -2312,10 +2302,6 @@ def filter_raw_trades(
 
         stop_dist = float(item.get("stop_distance_pct") or 0.0)
         if stop_dist < min_stop_distance_pct or stop_dist > max_stop_distance_pct:
-            continue
-
-        score = float(item.get("score") or 0.0)
-        if score < min_score:
             continue
 
         if supertrend_direction and supertrend_direction.lower() != "all":
@@ -2392,63 +2378,159 @@ def evaluate_trade_outcome_from_raw(
     tm_booked_any = False
 
     legs_copy = [dict(leg) for leg in tm_plan]
-    for leg in legs_copy:
-        if max_high_pct >= leg["trigger_pct"]:
-            leg["hit"] = True
-            leg_qty = min(remaining_qty, leg["planned_qty"])
-            if leg_qty > 0:
-                leg_price = leg["trigger_price"]
-                leg_val = leg_qty * leg_price
-                leg_fee = calculate_fee(leg_val, commission_pct)
-                leg_pnl = leg_qty * (leg_price - entry_price)
-                remaining_qty -= leg_qty
-                total_booked_pnl += leg_pnl
-                total_partial_fees += leg_fee
-                tm_booked_any = True
-                partial_events.append(
-                    {
-                        "date": entry_date_str,
-                        "quantity": leg_qty,
-                        "price": leg_price,
-                        "fee": leg_fee,
-                        "val": leg_val,
-                        "cost": leg_qty * entry_price,
-                        "pnl": leg_pnl,
-                    }
-                )
-            if leg["stoploss_price"] > active_stop:
-                active_stop = leg["stoploss_price"]
+    
+    symbol = candidate.get("symbol")
+    is_trailed_stop_hit = False
+    final_exit_date_str = exit_date_str
+    final_exit_price = raw_exit_price
+    final_exit_reason = raw_exit_reason
+    final_exit_qty = remaining_qty
+
+    if symbol:
+        try:
+            # Bug fix: Use actual daily chronological data instead of max_high_pct lookahead
+            daily_df = _load_ohlcv_cached(symbol, "daily")
+            entry_ts = pd.Timestamp(entry_date_str)
+            
+            # Fast-path exit date might be a string, convert to timestamp
+            exit_ts = pd.Timestamp(exit_date_str)
+
+            # Filter data strictly for trade duration
+            # Ensure timezone naive for consistent comparison
+            entry_ns = entry_ts.tz_localize(None).value if entry_ts.tzinfo else entry_ts.value
+            exit_ns = exit_ts.tz_localize(None).value if exit_ts.tzinfo else exit_ts.value
+            
+            dt_ns = daily_df["datetime_ns"].to_numpy() if "datetime_ns" in daily_df else daily_df["datetime"].to_numpy(dtype="datetime64[ns]").view(np.int64)
+            start_pos = int(np.searchsorted(dt_ns, entry_ns))
+            end_pos = int(np.searchsorted(dt_ns, exit_ns, side="right"))
+            
+            trade_daily = daily_df.iloc[start_pos:end_pos]
+
+            for row in trade_daily.itertuples(index=False):
+                day_high = float(row.high)
+                day_low = float(row.low)
+                dt_str = row.datetime.strftime("%Y-%m-%d")
+
+                lowest_target = min((leg["trigger_price"] for leg in legs_copy if not leg.get("hit")), default=float("inf"))
+                highest_possible_stop = max((leg["stoploss_price"] for leg in legs_copy if day_high >= leg["trigger_price"]), default=active_stop)
+                
+                collision_handled = False
+                if day_high >= lowest_target and day_low <= highest_possible_stop:
+                    intraday_df = _load_intraday_cached(symbol)
+                    if intraday_df is not None:
+                        start_dt = pd.Timestamp(dt_str)
+                        if intraday_df["datetime"].dt.tz is not None:
+                            start_dt = start_dt.tz_localize(intraday_df["datetime"].dt.tz)
+                        end_dt = start_dt + pd.Timedelta(days=1)
+                        day_intraday = intraday_df[(intraday_df["datetime"] >= start_dt) & (intraday_df["datetime"] < end_dt)]
+                        if not day_intraday.empty:
+                            collision_handled = True
+                            for i, i_row in enumerate(day_intraday.itertuples(index=False)):
+                                i_high = float(i_row.high)
+                                i_low = float(i_row.low)
+                                
+                                for leg in legs_copy:
+                                    if not leg.get("hit") and i_high >= leg["trigger_price"]:
+                                        leg["hit"] = True
+                                        leg_qty = min(remaining_qty, leg["planned_qty"])
+                                        if leg_qty > 0:
+                                            leg_price = leg["trigger_price"]
+                                            leg_val = leg_qty * leg_price
+                                            leg_fee = calculate_fee(leg_val, commission_pct)
+                                            leg_pnl = leg_qty * (leg_price - entry_price)
+                                            remaining_qty -= leg_qty
+                                            total_booked_pnl += leg_pnl
+                                            total_partial_fees += leg_fee
+                                            tm_booked_any = True
+                                            partial_events.append(
+                                                {
+                                                    "date": dt_str,
+                                                    "quantity": leg_qty,
+                                                    "price": leg_price,
+                                                    "fee": leg_fee,
+                                                    "val": leg_val,
+                                                    "cost": leg_qty * entry_price,
+                                                    "pnl": leg_pnl,
+                                                }
+                                            )
+                                        if leg["stoploss_price"] > active_stop:
+                                            active_stop = leg["stoploss_price"]
+                                            
+                                if i_low <= active_stop:
+                                    is_trailed_stop_hit = True
+                                    final_exit_date_str = dt_str
+                                    final_exit_price = active_stop
+                                    if tm_booked_any or active_stop > stop_price:
+                                        final_exit_reason = "Trade Mgmt Breakeven" if abs(active_stop - entry_price) / entry_price < 0.002 else "Trade Mgmt Stoploss"
+                                    else:
+                                        final_exit_reason = "Stop Loss"
+                                    break
+                            
+                            if is_trailed_stop_hit or remaining_qty <= 0:
+                                break # Breaks out of the daily loop too!
+                                
+                if not collision_handled:
+                    # 1. Check TM triggers (evaluating high first, preserving Phase 4 behavior)
+                    for leg in legs_copy:
+                        if not leg.get("hit") and day_high >= leg["trigger_price"]:
+                            leg["hit"] = True
+                            leg_qty = min(remaining_qty, leg["planned_qty"])
+                            if leg_qty > 0:
+                                leg_price = leg["trigger_price"]
+                                leg_val = leg_qty * leg_price
+                                leg_fee = calculate_fee(leg_val, commission_pct)
+                                leg_pnl = leg_qty * (leg_price - entry_price)
+                                remaining_qty -= leg_qty
+                                total_booked_pnl += leg_pnl
+                                total_partial_fees += leg_fee
+                                tm_booked_any = True
+                                partial_events.append(
+                                    {
+                                        "date": dt_str,
+                                        "quantity": leg_qty,
+                                        "price": leg_price,
+                                        "fee": leg_fee,
+                                        "val": leg_val,
+                                        "cost": leg_qty * entry_price,
+                                        "pnl": leg_pnl,
+                                    }
+                                )
+                            if leg["stoploss_price"] > active_stop:
+                                active_stop = leg["stoploss_price"]
+                    
+                    # 2. Check active stop
+                    if day_low <= active_stop:
+                        is_trailed_stop_hit = True
+                        final_exit_date_str = dt_str
+                        final_exit_price = active_stop
+                        if tm_booked_any or active_stop > stop_price:
+                            final_exit_reason = "Trade Mgmt Breakeven" if abs(active_stop - entry_price) / entry_price < 0.002 else "Trade Mgmt Stoploss"
+                        else:
+                            final_exit_reason = "Stop Loss"
+                        break
+
+            if remaining_qty <= 0 and tm_booked_any:
+                final_exit_qty = 0
+                final_exit_date_str = partial_events[-1]["date"]
+                final_exit_reason = "Trade Mgmt Booked"
+                final_exit_price = legs_copy[-1]["trigger_price"]
+            elif is_trailed_stop_hit:
+                final_exit_qty = remaining_qty
+                # final_exit_date_str is already set to the trigger day
+            else:
+                final_exit_qty = remaining_qty
+                # Fallback to original exit if stop wasn't hit
+                final_exit_date_str = exit_date_str
+                final_exit_price = raw_exit_price
+                final_exit_reason = raw_exit_reason
+
+        except (FileNotFoundError, ValueError):
+            # Fallback if data is missing, we just don't apply TM to be safe,
+            # or we could apply the old buggy logic, but better to skip TM
+            # to preserve chronological safety.
+            final_exit_qty = remaining_qty
 
     first_p = partial_events[0] if partial_events else {}
-
-    if remaining_qty <= 0 and tm_booked_any:
-        final_exit_reason = "Trade Mgmt Booked"
-        final_exit_price = legs_copy[-1]["trigger_price"]
-        final_exit_qty = 0
-    else:
-        final_exit_qty = remaining_qty
-        trailed_stop_ret = ((active_stop - entry_price) / entry_price) * 100
-        raw_trade_ret = float(candidate.get("return_pct") or 0.0)
-        min_low_ret = float(candidate.get("min_low_pct") if candidate.get("min_low_pct") is not None else 0.0)
-        is_trailed_stop_hit = (
-            (raw_exit_price < active_stop)
-            or (raw_trade_ret < trailed_stop_ret)
-            or (trailed_stop_ret <= 0 and min_low_ret < trailed_stop_ret)
-            or ("Stop Loss" in raw_exit_reason)
-        )
-        if is_trailed_stop_hit and active_stop > stop_price:
-            final_exit_price = active_stop
-            if abs(active_stop - entry_price) / entry_price < 0.002:
-                final_exit_reason = "Trade Mgmt Breakeven"
-            else:
-                final_exit_reason = "Trade Mgmt Stoploss"
-        elif is_trailed_stop_hit and "Stop Loss" in raw_exit_reason:
-            final_exit_price = raw_exit_price
-            final_exit_reason = "Stop Loss"
-        else:
-            final_exit_price = raw_exit_price
-            final_exit_reason = raw_exit_reason
-
     final_val = final_exit_qty * final_exit_price
     final_fee = calculate_fee(final_val, commission_pct) if final_exit_qty > 0 else 0.0
     final_pnl = final_exit_qty * (final_exit_price - entry_price)
@@ -2464,7 +2546,7 @@ def evaluate_trade_outcome_from_raw(
         "entry_fee": entry_fee,
         "final_exit_quantity": final_exit_qty,
         "final_exit_price": final_exit_price,
-        "final_exit_date": exit_date_str,
+        "final_exit_date": final_exit_date_str,
         "final_exit_reason": final_exit_reason,
         "exit_fee": final_fee,
         "partial_exit_fee": round(total_partial_fees, 2),
@@ -2505,6 +2587,7 @@ def simulate_portfolio_from_raw_trades(
 
     cash = float(total_capital)
     exposure = 0.0
+    pending_cash_by_date: dict[int, float] = {}
     event_queue: list[tuple[int, int, dict[str, Any]]] = []
     event_sequence = 0
     open_symbols: set[str] = set()
@@ -2513,6 +2596,7 @@ def simulate_portfolio_from_raw_trades(
     rejected_candidates: list[dict[str, str]] = []
 
     def record_event(event: dict[str, Any]) -> None:
+        total_pending = sum(pending_cash_by_date.values())
         portfolio_events.append(
             {
                 "datetime": None,
@@ -2521,8 +2605,8 @@ def simulate_portfolio_from_raw_trades(
                 "type": event["type"],
                 "cash": round(cash, 2),
                 "exposure": round(exposure, 2),
-                "equity": round(cash + exposure, 2),
-                "cumulative_pnl": round((cash + exposure) - total_capital, 2),
+                "equity": round(cash + total_pending + exposure, 2),
+                "cumulative_pnl": round((cash + total_pending + exposure) - total_capital, 2),
             }
         )
 
@@ -2540,14 +2624,26 @@ def simulate_portfolio_from_raw_trades(
             if (until_dt_str and until_dt_str[:10].replace("-", "").isdigit())
             else None
         )
+        
+        # Flush pending cash from strictly previous days
+        for d_val in list(pending_cash_by_date.keys()):
+            if until_val is None or d_val < until_val:
+                cash += pending_cash_by_date[d_val]
+                del pending_cash_by_date[d_val]
+
         while event_queue:
             if until_val is not None and event_queue[0][0] > until_val:
                 break
-            _, _, ev = heapq.heappop(event_queue)
+            ev_date_val, _, ev = heapq.heappop(event_queue)
             ev_type = ev["type"]
             ev_symbol = ev.get("symbol")
             if ev_type in ("partial_exit", "final_exit"):
-                cash += ev["cash_delta"]
+                if until_val is not None and ev_date_val == until_val:
+                    # Released cash on the same day goes to pending
+                    pending_cash_by_date[ev_date_val] = pending_cash_by_date.get(ev_date_val, 0.0) + ev["cash_delta"]
+                else:
+                    cash += ev["cash_delta"]
+                    
                 exposure += ev["exposure_delta"]
                 if ev_type == "final_exit" and ev_symbol in open_symbols:
                     open_symbols.remove(ev_symbol)
@@ -2570,7 +2666,8 @@ def simulate_portfolio_from_raw_trades(
             )
             continue
 
-        equity = cash + exposure
+        total_pending = sum(pending_cash_by_date.values())
+        equity = cash + total_pending + exposure
         entry_price = float(candidate.get("entry_price") or 0.0)
         stop_price = float(candidate.get("stop_price") or 0.0)
         exit_rsi = candidate.get("exit_rsi")
@@ -3591,51 +3688,133 @@ def find_daily_price_exit(
         day_high = float(row.high)
         day_low = float(row.low)
         active_stop = float(state["active_stop"])
+        dt_str = row.datetime.strftime("%Y-%m-%d")
 
         if day_high > state["max_high_reached"]:
             state["max_high_reached"] = day_high
         if day_low < state["min_low_reached"]:
             state["min_low_reached"] = day_low
 
-        # 1. Gap Stop Loss
-        if day_open <= active_stop:
-            reason = "Gap Stop Loss"
-            if state["tm_booked_any"] or active_stop > original_stop:
-                reason = "Trade Mgmt Breakeven" if abs(active_stop - entry_price) / entry_price < 0.002 else "Trade Mgmt Stoploss"
-            return exit_result(reason, day_open, row.datetime)
+        lowest_target = min((leg["trigger_price"] for leg in tm_plan if not leg["hit"]), default=float("inf"))
+        highest_possible_stop = max((leg["stoploss_price"] for leg in tm_plan if day_high >= leg["trigger_price"]), default=active_stop)
 
-        # 2. Check TM triggers at open (Gap Up into TM trigger)
-        for leg in tm_plan:
-            if not leg["hit"] and day_open >= leg["trigger_price"]:
-                apply_tm_hit(leg, day_open, row.datetime)
-                if state["remaining_quantity"] <= 0:
-                    return exit_result("Trade Mgmt Booked", day_open, row.datetime)
+        collision_handled = False
+        if day_high >= lowest_target and day_low <= highest_possible_stop:
+            intraday_df = _load_intraday_cached(state["symbol"])
+            if intraday_df is not None:
+                start_dt = pd.Timestamp(dt_str)
+                if intraday_df["datetime"].dt.tz is not None:
+                    start_dt = start_dt.tz_localize(intraday_df["datetime"].dt.tz)
+                end_dt = start_dt + pd.Timedelta(days=1)
+                day_intraday = intraday_df[(intraday_df["datetime"] >= start_dt) & (intraday_df["datetime"] < end_dt)]
+                if not day_intraday.empty:
+                    collision_handled = True
+                    for i, i_row in enumerate(day_intraday.itertuples(index=False)):
+                        i_open = float(i_row.open)
+                        i_high = float(i_row.high)
+                        i_low = float(i_row.low)
+                        
+                        if i == 0:
+                            if i_open <= active_stop:
+                                reason = "Gap Stop Loss"
+                                if state["tm_booked_any"] or active_stop > original_stop:
+                                    reason = "Trade Mgmt Breakeven" if abs(active_stop - entry_price) / entry_price < 0.002 else "Trade Mgmt Stoploss"
+                                return exit_result(reason, i_open, i_row.datetime)
+                                
+                            for leg in tm_plan:
+                                if not leg["hit"] and i_open >= leg["trigger_price"]:
+                                    apply_tm_hit(leg, i_open, i_row.datetime)
+                                    if state["remaining_quantity"] <= 0:
+                                        return exit_result("Trade Mgmt Booked", i_open, i_row.datetime)
+                                        
+                            if i_open >= target_price:
+                                return exit_result("Gap Target", i_open, i_row.datetime)
+                        
+                        for leg in tm_plan:
+                            if not leg["hit"] and i_high >= leg["trigger_price"]:
+                                apply_tm_hit(leg, leg["trigger_price"], i_row.datetime)
+                                if state["remaining_quantity"] <= 0:
+                                    return exit_result("Trade Mgmt Booked", leg["trigger_price"], i_row.datetime)
+                        
+                        active_stop = float(state["active_stop"])
+                        
+                        if i_low <= active_stop:
+                            reason = "Stop Loss"
+                            if state["tm_booked_any"] or active_stop > original_stop:
+                                reason = "Trade Mgmt Breakeven" if abs(active_stop - entry_price) / entry_price < 0.002 else "Trade Mgmt Stoploss"
+                            return exit_result(reason, active_stop, i_row.datetime)
+                            
+                        if i_high >= target_price:
+                            return exit_result("Target", target_price, i_row.datetime)
 
-        # 3. Gap Target
-        if day_open >= target_price:
-            return exit_result("Gap Target", day_open, row.datetime)
+        if not collision_handled:
+            # 1. Gap Stop Loss
+            if day_open <= active_stop:
+                reason = "Gap Stop Loss"
+                if state["tm_booked_any"] or active_stop > original_stop:
+                    reason = "Trade Mgmt Breakeven" if abs(active_stop - entry_price) / entry_price < 0.002 else "Trade Mgmt Stoploss"
+                return exit_result(reason, day_open, row.datetime)
 
-        # 4. Check TM triggers during the day (day_high >= trigger_price)
-        for leg in tm_plan:
-            if not leg["hit"] and day_high >= leg["trigger_price"]:
-                apply_tm_hit(leg, leg["trigger_price"], row.datetime)
-                if state["remaining_quantity"] <= 0:
-                    return exit_result("Trade Mgmt Booked", leg["trigger_price"], row.datetime)
+            # 2. Check TM triggers at open (Gap Up into TM trigger)
+            for leg in tm_plan:
+                if not leg["hit"] and day_open >= leg["trigger_price"]:
+                    apply_tm_hit(leg, day_open, row.datetime)
+                    if state["remaining_quantity"] <= 0:
+                        return exit_result("Trade Mgmt Booked", day_open, row.datetime)
 
-        active_stop = float(state["active_stop"])
+            # 3. Gap Target
+            if day_open >= target_price:
+                return exit_result("Gap Target", day_open, row.datetime)
 
-        # 5. Stop Loss during day
-        if day_low <= active_stop:
-            reason = "Stop Loss"
-            if state["tm_booked_any"] or active_stop > original_stop:
-                reason = "Trade Mgmt Breakeven" if abs(active_stop - entry_price) / entry_price < 0.002 else "Trade Mgmt Stoploss"
-            return exit_result(reason, active_stop, row.datetime)
+            # 4. Check TM triggers during the day (day_high >= trigger_price)
+            for leg in tm_plan:
+                if not leg["hit"] and day_high >= leg["trigger_price"]:
+                    apply_tm_hit(leg, leg["trigger_price"], row.datetime)
+                    if state["remaining_quantity"] <= 0:
+                        return exit_result("Trade Mgmt Booked", leg["trigger_price"], row.datetime)
 
-        # 6. Target during day
-        if day_high >= target_price:
-            return exit_result("Target", target_price, row.datetime)
+            active_stop = float(state["active_stop"])
+
+            # 5. Stop Loss during day
+            if day_low <= active_stop:
+                reason = "Stop Loss"
+                if state["tm_booked_any"] or active_stop > original_stop:
+                    reason = "Trade Mgmt Breakeven" if abs(active_stop - entry_price) / entry_price < 0.002 else "Trade Mgmt Stoploss"
+                return exit_result(reason, active_stop, row.datetime)
+
+            # 6. Target during day
+            if day_high >= target_price:
+                return exit_result("Target", target_price, row.datetime)
 
     return None
+
+
+@lru_cache(maxsize=4096)
+def _load_intraday_cached(symbol: str) -> pd.DataFrame | None:
+    """Internal cached loader for intraday parquet files. Attempts 5min, then 15min."""
+    path_5m = DATA_DIR / f"{symbol}_5min.parquet"
+    path_15m = DATA_DIR / f"{symbol}_15min.parquet"
+    
+    path_to_load = None
+    if path_5m.exists():
+        path_to_load = path_5m
+    elif path_15m.exists():
+        path_to_load = path_15m
+        
+    if not path_to_load:
+        return None
+        
+    try:
+        frame = pd.read_parquet(
+            path_to_load,
+            columns=["datetime", "open", "high", "low", "close"]
+        )
+        frame = frame.dropna()
+        frame = frame.sort_values("datetime").drop_duplicates("datetime", keep="last")
+        frame = frame.reset_index(drop=True)
+        return frame
+    except Exception:
+        return None
 
 
 @lru_cache(maxsize=4096)
