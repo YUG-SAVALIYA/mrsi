@@ -1,0 +1,6 @@
+__pycache__/
+*.py[cod]
+.venv/
+uvicorn.out.log
+uvicorn.err.log
+saved_trades/

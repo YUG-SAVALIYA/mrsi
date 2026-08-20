@@ -1,0 +1,749 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Monthly RSI Backtester</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <header class="terminal-top">
+      <div>
+        <p class="eyebrow">Monthly RSI 14</p>
+        <h1>Account Backtest</h1>
+      </div>
+      <div class="status-strip">
+        <span id="modeBadge" class="mode-badge csv-mode">🔄 Direct CSV</span>
+        <span><b id="symbolCount">Loading...</b> universe</span>
+        <span><b id="dataStatus">Checking</b> data</span>
+        <input type="file" id="jsonFileInput" accept=".json" style="display: none" />
+        <button id="loadJsonButton" type="button" class="ghost-button" title="Upload and load saved JSON results">📂 Load JSON</button>
+        <button id="saveJsonButton" type="button" class="ghost-button" title="Save/Download raw trades as JSON" disabled>💾 Save JSON</button>
+        <button id="downloadButton" type="button" class="ghost-button" disabled>Download CSV</button>
+        <button id="themeToggleBtn" type="button" class="theme-toggle-button" title="Toggle Dark / Light theme">
+          <span id="themeIcon">🌙</span> <span id="themeText">Dark</span>
+        </button>
+      </div>
+    </header>
+
+    <main class="app-shell">
+      <aside class="control-panel">
+        <form id="backtestForm" class="control-form">
+          <section class="control-card cache-card">
+            <div class="card-title">
+              <span>⚡ Fast JSON Engine</span>
+              <label class="switch-row">
+                <input id="fastModeToggle" type="checkbox" />
+                Fast Mode
+              </label>
+            </div>
+
+            <div class="server-json-row">
+              <select id="savedFilesSelect" class="compact-select">
+                <option value="">-- Load Server JSON --</option>
+              </select>
+              <button id="loadServerFileBtn" type="button" class="soft-button">Load</button>
+            </div>
+
+            <div class="cache-status-box" id="cacheStatusBox">
+              <span id="cacheStatusText">No JSON loaded (Live CSV scan mode)</span>
+            </div>
+
+            <button id="generateRawBtn" type="button" class="action-button-amber" title="Scan full universe once & cache to raw_trades.json">
+              ⚡ Generate All Raw Trades
+            </button>
+          </section>
+
+          <section class="control-card">
+            <div class="card-title">
+              <span>Market</span>
+              <label class="switch-row">
+                <input id="completedOnly" type="checkbox" checked />
+                Completed candles
+              </label>
+            </div>
+
+            <label class="field-stack">
+              <span>Universe</span>
+              <select id="universeSelect">
+                <option value="all">All symbols</option>
+                <option value="nifty50">Nifty 50</option>
+                <option value="nifty100">Nifty 100</option>
+                <option value="nifty200" selected>Nifty 200</option>
+                <option value="nifty500">Nifty 500</option>
+                <option value="custom">Custom symbols</option>
+              </select>
+            </label>
+
+            <label class="field-stack" id="symbolsField">
+              <span>Custom symbols</span>
+              <textarea id="symbolsInput" rows="3" placeholder="RELIANCE, TCS, INFY" disabled></textarea>
+            </label>
+
+            <div class="field-grid">
+              <label class="field-stack">
+                <span>Start</span>
+                <input id="startDate" type="date" value="2021-01-01" />
+              </label>
+              <label class="field-stack">
+                <span>End</span>
+                <input id="endDate" type="date" value="2025-12-31" />
+              </label>
+            </div>
+          </section>
+
+          <details class="control-card" open>
+            <summary>Signal</summary>
+            <div class="field-grid">
+              <label class="field-stack">
+                <span>Min RSI</span>
+                <input id="minRsi" type="number" min="0" max="100" step="0.1" value="55" />
+              </label>
+              <label class="field-stack">
+                <span>Max RSI</span>
+                <input id="maxRsi" type="number" min="0" max="100" step="0.1" value="70" />
+              </label>
+            </div>
+
+            <div class="field-grid">
+              <label class="field-stack">
+                <span>ST period</span>
+                <input id="supertrendPeriod" type="number" min="1" max="250" step="1" value="10" />
+              </label>
+              <label class="field-stack">
+                <span>ST multiplier</span>
+                <input id="supertrendMultiplier" type="number" min="0.1" max="100" step="0.1" value="3" />
+              </label>
+            </div>
+
+            <div class="field-grid">
+              <label class="field-stack">
+                <span>Close pos >= %</span>
+                <input id="minClosePosition" type="number" min="0" max="100" step="1" value="70" />
+              </label>
+              <label class="field-stack">
+                <span>Signal ret >= %</span>
+                <input id="minSignalReturn" type="number" min="-100" max="1000" step="0.1" value="10" />
+              </label>
+            </div>
+
+            <div class="field-grid">
+              <label class="field-stack">
+                <span>ROC 6M >= %</span>
+                <input id="minRoc6" type="number" min="-100" max="10000" step="0.1" value="25" />
+              </label>
+              <label class="field-stack">
+                <span>Min Score >=</span>
+                <input id="minScore" type="number" step="0.1" value="0" />
+              </label>
+              <label class="field-stack">
+                <span>Above SMA12 >= %</span>
+                <input id="minAboveSma12" type="number" min="-100" max="10000" step="0.1" value="10" />
+              </label>
+            </div>
+          </details>
+
+          <details class="control-card" open>
+            <summary>Risk</summary>
+            <div class="field-grid">
+              <label class="field-stack">
+                <span>Capital</span>
+                <input id="totalCapital" type="number" min="1" step="1" value="100001" />
+              </label>
+              <label class="field-stack">
+                <span>Risk / trade %</span>
+                <input id="riskPerTrade" type="number" min="0.01" max="100" step="0.01" value="10.01" />
+              </label>
+            </div>
+
+            <div class="field-grid">
+              <label class="field-stack">
+                <span>Max position %</span>
+                <input id="maxPosition" type="number" min="0.1" max="100" step="0.1" value="20" />
+              </label>
+              <label class="field-stack">
+                <span>Total exposure %</span>
+                <input id="maxTotalExposure" type="number" min="0.1" max="1000" step="0.1" value="100" />
+              </label>
+            </div>
+
+            <div class="field-grid">
+              <label class="field-stack">
+                <span>Swing window</span>
+                <input id="swingWindow" type="number" min="1" max="20" step="1" value="10" />
+              </label>
+              <label class="field-stack">
+                <span>Swing buffer %</span>
+                <input id="swingBuffer" type="number" min="0" max="10" step="0.1" value="0.5" />
+              </label>
+            </div>
+
+            <div class="field-grid">
+              <label class="field-stack">
+                <span>Stop >= %</span>
+                <input id="minStopDistance" type="number" min="0" max="1000" step="0.1" value="10" />
+              </label>
+              <label class="field-stack">
+                <span>Stop <= %</span>
+                <input id="maxStopDistance" type="number" min="0" max="1000" step="0.1" value="25" />
+              </label>
+            </div>
+          </details>
+
+          <details class="control-card">
+            <summary>Execution</summary>
+            <div class="field-grid">
+              <label class="field-stack">
+                <span>Target %</span>
+                <input id="target" type="number" min="0.1" step="0.1" value="100" />
+              </label>
+              <label class="field-stack">
+                <span>RSI exit floor</span>
+                <input id="rsiExitBelow" type="number" min="0" max="100" step="0.1" value="55" />
+              </label>
+            </div>
+
+            <div class="field-grid">
+              <label class="field-stack">
+                <span>RSI trail points</span>
+                <input id="rsiExitTrailPoints" type="number" min="0" max="100" step="0.1" value="5" />
+              </label>
+              <label class="switch-row execution-switch">
+                <input id="supertrendExitEnabled" type="checkbox" checked />
+                Supertrend exit
+              </label>
+            </div>
+
+            <div class="field-grid">
+              <label class="field-stack">
+                <span>Entry gap <= %</span>
+                <input id="maxEntryGap" type="number" min="-100" max="1000" step="0.1" value="5" />
+              </label>
+              <label class="field-stack">
+                <span>Run limit</span>
+                <input id="maxSymbols" type="number" min="1" step="1" placeholder="No limit" />
+              </label>
+            </div>
+
+            <div class="field-grid">
+              <label class="field-stack">
+                <span>Commission %</span>
+                <input id="commissionPct" type="number" min="0" max="10" step="0.01" value="0.1" />
+              </label>
+              <label class="field-stack">
+                <span>Slippage %</span>
+                <input id="slippagePct" type="number" min="0" max="10" step="0.01" value="0.8" />
+              </label>
+            </div>
+
+          <details class="control-group" open>
+            <summary>Trade Management (SL, TS &amp; Exits)</summary>
+            <div class="field-stack" style="margin-bottom: 8px;">
+              <label class="checkbox-row" style="cursor: pointer;">
+                <input id="sidebarTmEnabled" type="checkbox" />
+                <span style="font-weight: 600;">Enable Multi-Stage Management</span>
+              </label>
+            </div>
+
+            <div id="sidebarTmStagesContainer" class="tm-stages-list"></div>
+
+            <div class="tm-stages-actions" style="margin-top: 6px;">
+              <button type="button" id="sidebarAddTmStageBtn" class="soft-button" style="width: 100%;">
+                + Add Stage (Level)
+              </button>
+              <div class="tm-total-pill" id="sidebarTmTotalQty" style="margin-top: 6px;">Total booked: 0% / 100%</div>
+            </div>
+          </details>
+
+          <button id="runButton" type="submit" class="primary-button">Run backtest</button>
+        </form>
+      </aside>
+
+      <section class="results-area">
+        <!-- Dedicated Post-Run Trade Management Replay Card -->
+        <section class="tm-replay-card" id="resultsTmCard">
+          <div class="tm-replay-header">
+            <div class="tm-replay-title-wrap">
+              <span class="tm-replay-pill">⚡ POST-RUN TRADE MANAGEMENT</span>
+              <h3 class="tm-replay-title">🎯 Multi-Stage Partial Profit &amp; Trailing Stoploss Replay</h3>
+              <p class="tm-replay-desc">Apply trade management rules instantly in sub-second speed on backtest results without running the full backtest again.</p>
+            </div>
+            <div class="tm-replay-actions">
+              <span class="tm-total-pill" id="resultsTmTotalQty">Total booked: 100% / 100%</span>
+              <button type="button" id="applyTradeManagementBtn" class="action-button-emerald tm-apply-btn" title="Apply Trade Management on backtest results immediately">
+                ⚡ Apply Trade Management
+              </button>
+              <button type="button" id="resetTradeManagementBtn" class="soft-button" title="Reset Trade Management">
+                ↺ Reset TM
+              </button>
+            </div>
+          </div>
+
+          <div class="tm-replay-body">
+            <div class="tm-replay-toggle-row">
+              <label class="checkbox-row" style="cursor: pointer; font-size: 0.95rem; font-weight: 600;">
+                <input type="checkbox" id="resultsTmEnabled" />
+                <span>Enable Multi-Stage Management</span>
+              </label>
+              <span class="field-help" style="font-size: 0.8rem; opacity: 0.85;">
+                Configure partial profit target triggers and trailing stoploss levels (0% = Breakeven).
+              </span>
+            </div>
+
+            <div id="resultsTmStagesContainer" class="tm-stages-grid" style="margin-top: 10px;"></div>
+
+            <div style="margin-top: 10px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap;">
+              <button type="button" id="resultsAddTmStageBtn" class="soft-button" style="font-size: 0.85rem; padding: 5px 14px;">
+                + Add Target Stage
+              </button>
+              <span id="tmStatusPill" class="tm-status-text" style="font-size: 0.82rem; color: #10b981; font-weight: 600;"></span>
+            </div>
+          </div>
+        </section>
+
+        <!-- Instant Raw Trades Filter Panel -->
+        <section class="fast-filters-container" id="fastFiltersSection">
+          <div class="fast-filters-header">
+            <div class="ff-title-area">
+              <span class="ff-badge">⚡ INSTANT FILTER ENGINE</span>
+              <h3 class="ff-heading">Raw Trades Post-Filters</h3>
+              <span class="ff-subtitle" id="ffSubtitle">Tweak parameters below to filter raw trades instantly (sub-second)</span>
+            </div>
+            <div class="ff-actions">
+              <span class="filter-count-pill" id="ffCountPill">0 / 0 trades</span>
+              <span class="filter-time-pill" id="ffTimePill">⚡ 0 ms</span>
+              <button type="button" id="applyFastFiltersBtn" class="action-button-emerald" title="Apply filters on raw trades instantly without rescanning CSVs">
+                ⚡ Apply Filters
+              </button>
+              <button type="button" id="ffResetBtn" class="soft-button">↺ Reset Filters</button>
+              <button type="button" id="ffSaveFilteredBtn" class="ghost-button" title="Save current filtered trades as JSON">💾 Save Filtered JSON</button>
+            </div>
+          </div>
+
+          <div class="fast-filters-grid">
+            <!-- Group 1: Signal Thresholds -->
+            <div class="ff-group">
+              <div class="ff-group-title">🎯 Signal Thresholds</div>
+              <div class="ff-row">
+                <div class="ff-field">
+                  <label>RSI Range</label>
+                  <div class="ff-range-inputs">
+                    <input type="number" id="ffMinRsi" min="0" max="100" step="0.1" value="55" placeholder="Min" />
+                    <span>–</span>
+                    <input type="number" id="ffMaxRsi" min="0" max="100" step="0.1" value="70" placeholder="Max" />
+                  </div>
+                </div>
+                <div class="ff-field">
+                  <label>Min ROC 6M %</label>
+                  <input type="number" id="ffMinRoc6" step="0.1" value="25" />
+                </div>
+                <div class="ff-field">
+                  <label>Min Score</label>
+                  <input type="number" id="ffMinScore" step="0.1" value="0" />
+                </div>
+                <div class="ff-field">
+                  <label>Above SMA12 %</label>
+                  <input type="number" id="ffMinAboveSma12" step="0.1" value="10" />
+                </div>
+                <div class="ff-field">
+                  <label>Close Pos &gt;= %</label>
+                  <input type="number" id="ffMinClosePos" min="0" max="100" step="1" value="70" />
+                </div>
+                <div class="ff-field">
+                  <label>Signal Ret &gt;= %</label>
+                  <input type="number" id="ffMinSignalRet" step="0.1" value="10" />
+                </div>
+                <div class="ff-field">
+                  <label>Supertrend</label>
+                  <select id="ffSupertrendDir">
+                    <option value="Green" selected>Green Only</option>
+                    <option value="all">All Directions</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <!-- Group 2: Entry, Stop & Risk Management -->
+            <div class="ff-group">
+              <div class="ff-group-title">🛑 Stop, Gap &amp; Risk Sizing</div>
+              <div class="ff-row">
+                <div class="ff-field">
+                  <label>Stop Distance %</label>
+                  <div class="ff-range-inputs">
+                    <input type="number" id="ffMinStop" min="0" max="1000" step="0.1" value="10" placeholder="Min" />
+                    <span>–</span>
+                    <input type="number" id="ffMaxStop" min="0" max="1000" step="0.1" value="25" placeholder="Max" />
+                  </div>
+                </div>
+                <div class="ff-field">
+                  <label>Max Gap %</label>
+                  <input type="number" id="ffMaxEntryGap" step="0.1" value="5" />
+                </div>
+                <div class="ff-field">
+                  <label>Capital (₹)</label>
+                  <input type="number" id="ffCapital" step="1000" value="100001" />
+                </div>
+                <div class="ff-field">
+                  <label>Risk / Trade %</label>
+                  <input type="number" id="ffRiskPerTrade" min="0.01" max="100" step="0.01" value="10.01" />
+                </div>
+                <div class="ff-field">
+                  <label>Max Pos %</label>
+                  <input type="number" id="ffMaxPos" min="0.1" max="100" step="0.1" value="20" />
+                </div>
+                <div class="ff-field">
+                  <label>Max Exposure %</label>
+                  <input type="number" id="ffMaxExposure" min="1" max="1000" step="1" value="100" />
+                </div>
+              </div>
+            </div>
+
+            <!-- Group 3: Scope & Dates -->
+            <div class="ff-group">
+              <div class="ff-group-title">📅 Universe, Dates &amp; Outcomes</div>
+              <div class="ff-row">
+                <div class="ff-field">
+                  <label>Universe</label>
+                  <select id="ffUniverse">
+                    <option value="all">All Symbols</option>
+                    <option value="nifty50">Nifty 50</option>
+                    <option value="nifty100">Nifty 100</option>
+                    <option value="nifty200" selected>Nifty 200</option>
+                    <option value="nifty500">Nifty 500</option>
+                    <option value="custom">Custom</option>
+                  </select>
+                </div>
+                <div class="ff-field">
+                  <label>Start Date</label>
+                  <input type="date" id="ffStartDate" value="2021-01-01" />
+                </div>
+                <div class="ff-field">
+                  <label>End Date</label>
+                  <input type="date" id="ffEndDate" value="2025-12-31" />
+                </div>
+                <div class="ff-field ff-field-grow">
+                  <label>Symbol Search</label>
+                  <input type="search" id="ffSymbolSearch" placeholder="Filter by symbol name..." />
+                </div>
+                <div class="ff-field">
+                  <label>Outcome</label>
+                  <select id="ffOutcome">
+                    <option value="all">All Outcomes</option>
+                    <option value="winner">Winners</option>
+                    <option value="loser">Losers</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <!-- Group 4: Multi-Stage Trade Management -->
+            <div class="ff-group ff-group-wide" id="ffTmGroup">
+              <div class="ff-group-title" style="display: flex; justify-content: space-between; align-items: center;">
+                <div style="display: flex; align-items: center; gap: 8px;">
+                  <span>🎯 Multi-Stage Trade Management (Partial Exits &amp; Trailing Stops)</span>
+                  <label class="checkbox-row" style="margin: 0; font-size: 0.85rem; font-weight: normal; cursor: pointer;">
+                    <input type="checkbox" id="ffTmEnabled" />
+                    <span style="font-weight: 600;">Enable</span>
+                  </label>
+                </div>
+                <div class="tm-total-pill" id="ffTmTotalQty">Total booked: 0% / 100%</div>
+              </div>
+              <div id="ffTmStagesContainer" class="tm-stages-grid"></div>
+              <div style="margin-top: 8px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+                <button type="button" id="ffAddTmStageBtn" class="soft-button" style="font-size: 0.82rem; padding: 4px 12px;">
+                  + Add Stage (Level)
+                </button>
+                <span class="field-help" style="font-size: 0.78rem; opacity: 0.8;">
+                  Set Qty % to exit when price reaches Trigger Gain %, and automatically trail Stop Loss to New SL % (0% = Breakeven).
+                </span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="summary-panels" aria-live="polite">
+          <section class="summary-panel">
+            <div class="section-heading">
+              <h3>Actual Traded</h3>
+              <span>Executed positions only</span>
+            </div>
+            <div class="metric-grid">
+              <article class="metric-card primary-metric">
+                <span>Total P&amp;L</span>
+                <strong id="actualMetricPnl">0</strong>
+              </article>
+              <article class="metric-card">
+                <span>Trades</span>
+                <strong id="actualMetricTrades">0</strong>
+              </article>
+              <article class="metric-card">
+                <span>Win rate</span>
+                <strong id="actualMetricWinRate">0%</strong>
+                <small id="actualMetricWinRateCount">0 W / 0 L</small>
+              </article>
+              <article class="metric-card">
+                <span>Target hit</span>
+                <strong id="actualMetricTargetHit">0%</strong>
+                <small id="actualMetricTargetHitCount">0 hit / 0 not</small>
+              </article>
+              <article class="metric-card">
+                <span>Avg return</span>
+                <strong id="actualMetricAvgReturn">0%</strong>
+              </article>
+              <article class="metric-card">
+                <span>Ending equity</span>
+                <strong id="actualMetricEquity">0</strong>
+              </article>
+              <article class="metric-card">
+                <span>Return on capital</span>
+                <strong id="actualMetricCapitalReturn">0%</strong>
+              </article>
+              <article class="metric-card">
+                <span>Max drawdown</span>
+                <strong id="actualMetricDrawdown">0%</strong>
+              </article>
+              <article class="metric-card">
+                <span>Fees</span>
+                <strong id="actualMetricFees">0</strong>
+              </article>
+            </div>
+          </section>
+
+          <section class="summary-panel">
+            <div class="section-heading">
+              <h3>All Trades</h3>
+              <span>Hypothetical: every valid signal entered</span>
+            </div>
+            <div class="metric-grid">
+              <article class="metric-card primary-metric">
+                <span>Total P&amp;L</span>
+                <strong id="allMetricPnl">0</strong>
+              </article>
+              <article class="metric-card">
+                <span>Trades</span>
+                <strong id="allMetricTrades">0</strong>
+              </article>
+              <article class="metric-card">
+                <span>Win rate</span>
+                <strong id="allMetricWinRate">0%</strong>
+                <small id="allMetricWinRateCount">0 W / 0 L</small>
+              </article>
+              <article class="metric-card">
+                <span>Target hit</span>
+                <strong id="allMetricTargetHit">0%</strong>
+                <small id="allMetricTargetHitCount">0 hit / 0 not</small>
+              </article>
+              <article class="metric-card">
+                <span>Avg return</span>
+                <strong id="allMetricAvgReturn">0%</strong>
+              </article>
+              <article class="metric-card">
+                <span>Ending equity</span>
+                <strong id="allMetricEquity">0</strong>
+              </article>
+              <article class="metric-card">
+                <span>Return on capital</span>
+                <strong id="allMetricCapitalReturn">0%</strong>
+              </article>
+              <article class="metric-card">
+                <span>Max drawdown</span>
+                <strong id="allMetricDrawdown">0%</strong>
+              </article>
+              <article class="metric-card">
+                <span>Fees</span>
+                <strong id="allMetricFees">0</strong>
+              </article>
+              <article class="metric-card">
+                <span>Extra taken</span>
+                <strong id="allMetricExtraTaken">0</strong>
+              </article>
+            </div>
+          </section>
+        </section>
+
+        <section class="table-section account-section">
+          <div class="section-heading">
+            <h3>Account Daybook</h3>
+            <span id="runtimeLabel">Ready</span>
+          </div>
+          <div class="table-wrap daybook-wrap">
+            <table class="daybook-table">
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Available</th>
+                  <th>Taken</th>
+                  <th>Rejected</th>
+                  <th>Exits</th>
+                  <th>Net P&amp;L</th>
+                  <th>Fees</th>
+                  <th>Cash</th>
+                  <th>Exposure</th>
+                  <th>Equity</th>
+                  <th>Symbols</th>
+                </tr>
+              </thead>
+              <tbody id="daybookBody">
+                <tr><td colspan="11" class="empty-cell">Run a backtest to populate the daybook.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="table-section">
+          <div class="section-heading">
+            <h3>Rejected Signals</h3>
+            <span id="rejectedCountLabel">No rejected signals yet</span>
+          </div>
+          <div class="table-wrap rejected-wrap">
+            <table class="rejected-table">
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Symbol</th>
+                  <th>Reason</th>
+                </tr>
+              </thead>
+              <tbody id="rejectedBody">
+                <tr><td colspan="3" class="empty-cell">Rejected signals will appear here.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="table-section">
+          <div class="section-heading">
+            <h3>Trades</h3>
+            <span id="tradeCountLabel">No trades yet</span>
+          </div>
+          <div class="result-filters" aria-label="Trade result filters">
+            <label class="filter-field">
+              <span>Symbol</span>
+              <input id="resultSymbolFilter" type="search" placeholder="Search" />
+            </label>
+            <label class="filter-field">
+              <span>Supertrend</span>
+              <select id="resultSupertrendFilter">
+                <option value="all">All</option>
+                <option value="green">Green</option>
+                <option value="red">Red</option>
+              </select>
+            </label>
+            <label class="filter-field">
+              <span>Outcome</span>
+              <select id="resultOutcomeFilter">
+                <option value="all">All</option>
+                <option value="winner">Winners</option>
+                <option value="loser">Losers</option>
+                <option value="flat">Flat</option>
+              </select>
+            </label>
+            <label class="filter-field">
+              <span>Exit reason</span>
+              <select id="resultExitFilter">
+                <option value="all">All</option>
+              </select>
+            </label>
+            <button id="applyResultFiltersBtn" type="button" class="action-button-emerald" style="padding: 6px 14px; font-size: 0.82rem;">Apply</button>
+            <button id="clearResultFilters" type="button" class="soft-button">Clear</button>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Symbol</th>
+                  <th>Signal</th>
+                  <th>Filters</th>
+                  <th>Trend</th>
+                  <th>Holding Time</th>
+                  <th>Entry</th>
+                  <th>Entry Price</th>
+                  <th>Swing Low</th>
+                  <th>Stop</th>
+                  <th>Target</th>
+                  <th>Management</th>
+                  <th>Qty</th>
+                  <th>Risk</th>
+                  <th>Exit</th>
+                  <th>Exit Price</th>
+                  <th>Reason</th>
+                  <th>Return</th>
+                  <th>P&amp;L</th>
+                </tr>
+              </thead>
+              <tbody id="tradesBody">
+                <tr>
+                  <td colspan="18" class="empty-cell">Run a backtest to populate trades.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="analysis-grid">
+          <section class="table-section">
+            <div class="section-heading">
+              <h3>Month Wise</h3>
+              <span id="monthlyCountLabel">No periods yet</span>
+            </div>
+            <div class="table-wrap compact-table">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Month</th>
+                    <th>Trades</th>
+                    <th>Target Hit</th>
+                    <th>Win Rate</th>
+                    <th>P&amp;L</th>
+                    <th>Avg Return</th>
+                    <th>Avg R</th>
+                  </tr>
+                </thead>
+                <tbody id="monthlyBody">
+                  <tr><td colspan="7" class="empty-cell">Run a backtest to populate analysis.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="table-section">
+            <div class="section-heading">
+              <h3>Year Wise</h3>
+              <span id="yearlyCountLabel">No periods yet</span>
+            </div>
+            <div class="table-wrap compact-table">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Year</th>
+                    <th>Trades</th>
+                    <th>Target Hit</th>
+                    <th>Win Rate</th>
+                    <th>P&amp;L</th>
+                    <th>Avg Return</th>
+                    <th>Avg R</th>
+                  </tr>
+                </thead>
+                <tbody id="yearlyBody">
+                  <tr><td colspan="7" class="empty-cell">Run a backtest to populate analysis.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </section>
+
+        <section id="skippedSection" class="skipped-section" hidden>
+          <div class="section-heading">
+            <h3>Skipped</h3>
+            <span id="skippedCountLabel">0</span>
+          </div>
+          <pre id="skippedList"></pre>
+        </section>
+      </section>
+    </main>
+
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    <script src="/static/app.js"></script>
+  </body>
+</html>
